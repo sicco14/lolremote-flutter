@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../connection/connector_client.dart';
 import '../lol/game_data.dart';
@@ -55,14 +56,30 @@ class _ChampSelectScreenState extends State<ChampSelectScreen> {
     super.dispose();
   }
 
+  bool _anchored = false;
+
   void _anchor() {
+    final newLeft = widget.view['timeLeftMs'] as int? ?? 0;
+    // Every state push re-measures the time left with a few ms of network jitter.
+    // Small corrections are ignored so the countdown doesn't stutter; real resets
+    // (new turn or phase) are always several seconds apart.
+    if (_anchored && (newLeft - _leftMs).abs() < 1000) return;
+    _anchored = true;
     _anchorAt = DateTime.now();
-    _anchorLeftMs = widget.view['timeLeftMs'] as int? ?? 0;
+    _anchorLeftMs = newLeft;
   }
 
-  int get _leftMs {
-    final left = _anchorLeftMs - DateTime.now().difference(_anchorAt).inMilliseconds;
+  int get _leftMs => _leftMsAt(DateTime.now());
+
+  int _leftMsAt(DateTime now) {
+    final left = _anchorLeftMs - now.difference(_anchorAt).inMilliseconds;
     return left < 0 ? 0 : left;
+  }
+
+  /// Fraction of the phase left, read every frame by the timer bars.
+  double _fractionLeft() {
+    final total = widget.view['totalTimeMs'] as int? ?? 0;
+    return total <= 0 ? 0.0 : (_leftMs / total).clamp(0.0, 1.0);
   }
 
   String _title() {
@@ -209,7 +226,7 @@ class _ChampSelectScreenState extends State<ChampSelectScreen> {
               _Header(
                 title: _title(),
                 leftMs: _leftMs,
-                totalMs: v['totalTimeMs'] as int? ?? 0,
+                fraction: _fractionLeft,
                 infinite: v['isInfinite'] == true,
                 myBans: (v['myBans'] as List).cast<int>(),
                 theirBans: (v['theirBans'] as List).cast<int>(),
@@ -356,7 +373,7 @@ class _MainButton extends StatelessWidget {
 class _Header extends StatelessWidget {
   final String title;
   final int leftMs;
-  final int totalMs;
+  final double Function() fraction; // polled every frame by the bars
   final bool infinite;
   final List<int> myBans;
   final List<int> theirBans;
@@ -365,7 +382,7 @@ class _Header extends StatelessWidget {
   const _Header({
     required this.title,
     required this.leftMs,
-    required this.totalMs,
+    required this.fraction,
     required this.infinite,
     required this.myBans,
     required this.theirBans,
@@ -375,7 +392,6 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final perTeam = numBans ~/ 2; // empty ban slots to show per side
-    final fraction = totalMs <= 0 ? 0.0 : (leftMs / totalMs).clamp(0.0, 1.0);
     final seconds = (leftMs / 1000).ceil();
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
@@ -418,17 +434,38 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _TimeBar extends StatelessWidget {
-  final double fraction;
+/// Countdown bar that redraws every frame, so it drains smoothly instead of
+/// stepping with the 250 ms screen refresh.
+class _TimeBar extends StatefulWidget {
+  final double Function() fraction;
 
   const _TimeBar({required this.fraction});
+
+  @override
+  State<_TimeBar> createState() => _TimeBarState();
+}
+
+class _TimeBarState extends State<_TimeBar> with SingleTickerProviderStateMixin {
+  late final Ticker _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker((_) => setState(() {}))..start();
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(2),
       child: LinearProgressIndicator(
-        value: fraction,
+        value: widget.fraction(),
         minHeight: 8,
         color: _teal,
         backgroundColor: _panel,
