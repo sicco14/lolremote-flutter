@@ -14,8 +14,9 @@ enum LinkStatus { offline, connecting, online }
 class CmdResult {
   final bool ok;
   final String? error;
+  final Object? data; // e.g. recommended rune pages
 
-  const CmdResult(this.ok, [this.error]);
+  const CmdResult(this.ok, [this.error, this.data]);
 }
 
 /// WebSocket link to the PC connector: pairing, auto-reconnect, state and commands.
@@ -179,7 +180,7 @@ class ConnectorClient extends ChangeNotifier {
         state = msg;
         notifyListeners();
       case 'result':
-        _pending.remove(msg['id'])?.complete(CmdResult(msg['ok'] == true, msg['error'] as String?));
+        _pending.remove(msg['id'])?.complete(CmdResult(msg['ok'] == true, msg['error'] as String?, msg['data']));
     }
   }
 

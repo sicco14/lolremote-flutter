@@ -5,6 +5,11 @@ import 'package:flutter/material.dart';
 import '../connection/connector_client.dart';
 import '../lol/game_data.dart';
 import '../lol/labels.dart';
+import '../widgets/net_image.dart';
+import 'champ_select/champion_picker.dart';
+import 'champ_select/runes_sheet.dart';
+import 'champ_select/spell_picker.dart';
+import 'champ_select/swaps.dart';
 
 // Palette for this screen.
 const _gold = Color(0xFFC8AA6E);
@@ -13,7 +18,6 @@ const _panel = Color(0xFF0F1E32);
 const _teal = Color(0xFF0AC8B9);
 
 /// Champ select: bans + timer on top, both teams, action bar at the bottom.
-/// Step 1: display only; actions follow.
 class ChampSelectScreen extends StatefulWidget {
   final ConnectorClient client;
   final Map<String, dynamic> view; // "champSelect" from the connector state
@@ -29,6 +33,7 @@ class _ChampSelectScreenState extends State<ChampSelectScreen> {
   late DateTime _anchorAt;
   late int _anchorLeftMs;
   Timer? _ticker;
+  bool _busy = false; // a command is running: disable buttons
 
   @override
   void initState() {
@@ -74,18 +79,126 @@ class _ChampSelectScreenState extends State<ChampSelectScreen> {
     };
   }
 
+  // ---------------- data helpers ----------------
+
+  Map<String, dynamic> get _v => widget.view;
+  List<Map> get _myTeam => (_v['myTeam'] as List).cast<Map>();
+  List<Map> get _theirTeam => (_v['theirTeam'] as List).cast<Map>();
+  Map? get _myAction => _v['myAction'] as Map?;
+  Map? get _me => _myTeam.cast<Map?>().firstWhere((p) => p!['isMe'] == true, orElse: () => null);
+
+  /// The champion I'm on: locked > current hover > declared intent.
+  int get _myChampion {
+    final me = _me;
+    final locked = me?['championId'] as int? ?? 0;
+    if (locked > 0) return locked;
+    final hover = _myAction?['type'] == 'pick' ? _myAction!['championId'] as int? ?? 0 : 0;
+    return hover > 0 ? hover : me?['pickIntent'] as int? ?? 0;
+  }
+
+  String _playerLabel(Map p) {
+    final name = p['name'] as String?;
+    final pos = positionLabel(p['position'] as String? ?? '');
+    return name ?? (pos.isEmpty ? 'A teammate' : 'Your $pos');
+  }
+
+  // ---------------- actions ----------------
+
+  Future<bool> _run(String action, [Map<String, dynamic> args = const {}]) async {
+    setState(() => _busy = true);
+    final r = await widget.client.send(action, args);
+    if (!mounted) return r.ok;
+    setState(() => _busy = false);
+    if (!r.ok) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.error ?? 'Failed')));
+    }
+    return r.ok;
+  }
+
+  Future<void> _openChampionPicker() async {
+    final banning = _myAction?['type'] == 'ban';
+    final locked = {
+      for (final p in [..._myTeam, ..._theirTeam])
+        if ((p['championId'] as int? ?? 0) > 0) p['championId'] as int,
+    };
+    final unavailable = {
+      ...(_v['myBans'] as List).cast<int>(),
+      ...(_v['theirBans'] as List).cast<int>(),
+      ...locked,
+      // the client refuses bans on what teammates want to play
+      if (banning)
+        for (final p in _myTeam)
+          if (p['isMe'] != true && (p['pickIntent'] as int? ?? 0) > 0) p['pickIntent'] as int,
+    };
+    final id = await showChampionPicker(
+      context,
+      title: banning ? 'Ban a champion' : (_v['phase'] == 'PLANNING' ? 'Declare your champion' : 'Pick your champion'),
+      available: ((banning ? _v['bannable'] : _v['pickable']) as List? ?? const []).cast<int>(),
+      unavailable: unavailable,
+    );
+    if (id != null) await _run('hover', {'championId': id});
+  }
+
+  Future<void> _openSpellPicker(int slot) async {
+    final me = _me;
+    if (me == null) return;
+    final s1 = me['spell1'] as int? ?? 0;
+    final s2 = me['spell2'] as int? ?? 0;
+    final picked = await showSpellPicker(context, current: slot == 1 ? s1 : s2);
+    if (picked == null) return;
+    // Choosing the other slot's spell swaps them, like in the client.
+    final (n1, n2) = slot == 1 ? (picked, picked == s2 ? s1 : s2) : (picked == s1 ? s2 : s1, picked);
+    if (n1 != s1 || n2 != s2) await _run('setSpells', {'spell1': n1, 'spell2': n2});
+  }
+
+  Future<void> _openRunes() => showRunesSheet(
+        context,
+        client: widget.client,
+        championId: _myChampion,
+        position: _me?['position'] as String? ?? '',
+      );
+
+  Future<void> _openSwap(Map player) async {
+    final offers = offersFor(_v, player['cellId'] as int).where((o) => o.state == 'AVAILABLE' || o.state == 'SENT').toList();
+    if (offers.isEmpty) return;
+    final choice = await showSwapOptions(context, playerLabel: _playerLabel(player), offers: offers);
+    if (choice == null) return;
+    final (action, offer) = choice;
+    await _run(action, {'kind': offer.kind, 'id': offer.id});
+  }
+
+  // Incoming swap requests pop up once each.
+  final Set<String> _shownRequests = {};
+
+  void _checkIncomingRequests() {
+    for (final p in _myTeam) {
+      for (final o in offersFor(_v, p['cellId'] as int)) {
+        final key = '${o.kind}:${o.id}';
+        if (o.state != 'RECEIVED') {
+          _shownRequests.remove(key); // may be asked again later
+          continue;
+        }
+        if (!_shownRequests.add(key)) continue;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          showDialog<void>(
+            context: context,
+            builder: (_) => IncomingSwapDialog(client: widget.client, offer: o, fromLabel: _playerLabel(p)),
+          );
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final v = widget.view;
-    final myTeam = (v['myTeam'] as List).cast<Map>();
-    final theirTeam = (v['theirTeam'] as List).cast<Map>();
-    final swapCells = {
-      for (final o in (v['pickOrderSwaps'] as List).cast<Map>())
-        if (o['state'] == 'AVAILABLE') o['cellId'],
-    };
-    final myAction = v['myAction'] as Map?;
-    final me = myTeam.cast<Map?>().firstWhere((p) => p!['isMe'] == true, orElse: () => null);
+    final myTeam = _myTeam;
+    final theirTeam = _theirTeam;
+    final myAction = _myAction;
+    final me = _me;
     final rows = myTeam.length > theirTeam.length ? myTeam.length : theirTeam.length;
+    _checkIncomingRequests();
 
     return ListenableBuilder(
       listenable: GameData.instance,
@@ -116,7 +229,8 @@ class _ChampSelectScreenState extends State<ChampSelectScreen> {
                                     ? _AllyRow(
                                         p: myTeam[i],
                                         myHover: myTeam[i]['isMe'] == true ? (myAction?['championId'] as int?) : null,
-                                        canSwap: swapCells.contains(myTeam[i]['cellId']),
+                                        swap: _swapIndicator(myTeam[i]),
+                                        onSwap: () => _openSwap(myTeam[i]),
                                       )
                                     : const SizedBox(),
                               ),
@@ -129,9 +243,99 @@ class _ChampSelectScreenState extends State<ChampSelectScreen> {
                   ),
                 ),
               ),
-              _ActionBar(me: me, myAction: myAction),
+              _ActionBar(
+                me: me,
+                keystone: _currentKeystone(),
+                busy: _busy,
+                main: _mainButton(),
+                onRunes: _openRunes,
+                onSpell: _openSpellPicker,
+              ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  // ⇅ under a teammate's spells: sent request shows an hourglass.
+  _SwapIndicator _swapIndicator(Map p) {
+    if (p['isMe'] == true) return _SwapIndicator.none;
+    final offers = offersFor(_v, p['cellId'] as int);
+    if (offers.any((o) => o.state == 'SENT')) return _SwapIndicator.sent;
+    if (offers.any((o) => o.state == 'AVAILABLE')) return _SwapIndicator.available;
+    return _SwapIndicator.none;
+  }
+
+  int? _currentKeystone() {
+    final runes = _v['runes'] as Map?;
+    final page = (runes?['pages'] as List? ?? const []).cast<Map>().where((p) => p['id'] == runes?['currentId']).firstOrNull;
+    final perks = (page?['perks'] as List? ?? const []);
+    return perks.isEmpty ? null : perks.first as int;
+  }
+
+  /// Center of the action bar, depending on phase and whose turn it is.
+  Widget _mainButton() {
+    final action = _myAction;
+    final phase = _v['phase'];
+    final data = GameData.instance;
+    if (action == null) {
+      if (phase == 'PLANNING') {
+        final intent = _me?['pickIntent'] as int? ?? 0;
+        return _MainButton(
+          label: intent > 0 ? '${data.championName(intent)} · change' : 'Declare champion',
+          onTap: _busy ? null : _openChampionPicker,
+        );
+      }
+      final locked = (_me?['championId'] as int? ?? 0) > 0;
+      return _MainButton(label: locked ? 'Locked in' : 'Waiting …', onTap: null);
+    }
+    final banning = action['type'] == 'ban';
+    final hover = action['championId'] as int? ?? 0;
+    if (hover <= 0) {
+      return _MainButton(label: banning ? 'Choose a ban' : 'Choose champion', onTap: _busy ? null : _openChampionPicker);
+    }
+    // Hovered: search again on the left, confirm on the right.
+    return Row(
+      children: [
+        IconButton(onPressed: _busy ? null : _openChampionPicker, icon: const Icon(Icons.search, color: _gold)),
+        Expanded(
+          child: FilledButton(
+            onPressed: _busy ? null : () => _run('lock'),
+            style: FilledButton.styleFrom(
+              backgroundColor: banning ? const Color(0xFFB0302A) : _gold,
+              foregroundColor: banning ? Colors.white : Colors.black,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            child: FittedBox(
+              child: Text(
+                banning ? 'BAN ${data.championName(hover).toUpperCase()}' : 'LOCK IN',
+                style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+enum _SwapIndicator { none, available, sent }
+
+class _MainButton extends StatelessWidget {
+  final String label;
+  final VoidCallback? onTap;
+
+  const _MainButton({required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return _BarButton(
+      onTap: onTap,
+      child: FittedBox(
+        child: Text(
+          label,
+          style: TextStyle(color: onTap == null ? Colors.white54 : _gold, fontWeight: FontWeight.bold),
         ),
       ),
     );
@@ -252,7 +456,7 @@ class _BanRow extends StatelessWidget {
                       0.33, 0.33, 0.33, 0, 0,
                       0, 0, 0, 1, 0,
                     ]),
-                    child: _NetImage(GameData.instance.championIcon(ids[i])),
+                    child: NetImage(GameData.instance.championIcon(ids[i])),
                   )
                 : Container(decoration: BoxDecoration(border: Border.all(color: _goldDim), color: _panel)),
           ),
@@ -266,9 +470,10 @@ class _BanRow extends StatelessWidget {
 class _AllyRow extends StatelessWidget {
   final Map p;
   final int? myHover; // my current action's champion (hover before lock)
-  final bool canSwap;
+  final _SwapIndicator swap;
+  final VoidCallback onSwap;
 
-  const _AllyRow({required this.p, required this.myHover, required this.canSwap});
+  const _AllyRow({required this.p, required this.myHover, required this.swap, required this.onSwap});
 
   @override
   Widget build(BuildContext context) {
@@ -294,10 +499,19 @@ class _AllyRow extends StatelessWidget {
               _SpellIcon(p['spell1'] as int? ?? 0),
               const SizedBox(height: 2),
               _SpellIcon(p['spell2'] as int? ?? 0),
-              if (canSwap && !isMe)
-                const Padding(
-                  padding: EdgeInsets.only(top: 2),
-                  child: Icon(Icons.swap_vert, size: 18, color: _gold),
+              if (swap != _SwapIndicator.none)
+                // generous tap area: the icon itself is small
+                InkWell(
+                  onTap: onSwap,
+                  customBorder: const CircleBorder(),
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(
+                      swap == _SwapIndicator.sent ? Icons.hourglass_top : Icons.swap_vert,
+                      size: 20,
+                      color: _gold,
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -328,7 +542,7 @@ class _AllyRow extends StatelessWidget {
               ],
             ),
           ),
-          if (posIcon != null) SizedBox(width: 22, height: 22, child: _NetImage(posIcon, fit: BoxFit.contain)),
+          if (posIcon != null) SizedBox(width: 22, height: 22, child: NetImage(posIcon, fit: BoxFit.contain)),
         ],
       ),
     );
@@ -403,7 +617,7 @@ class _RowFrame extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           if (tile != null)
-            Opacity(opacity: 0.35, child: _NetImage(tile, alignment: mirrored ? Alignment.centerRight : Alignment.centerLeft)),
+            Opacity(opacity: 0.35, child: NetImage(tile, alignment: mirrored ? Alignment.centerRight : Alignment.centerLeft)),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: child),
         ],
       ),
@@ -439,7 +653,7 @@ class _ChampCircle extends StatelessWidget {
               child: championId > 0
                   ? Opacity(
                       opacity: locked ? 1 : 0.55,
-                      child: _NetImage(GameData.instance.championIcon(championId)),
+                      child: NetImage(GameData.instance.championIcon(championId)),
                     )
                   : const Center(child: Text('?', style: TextStyle(fontSize: 26, color: _gold))),
             ),
@@ -463,7 +677,7 @@ class _SpellIcon extends StatelessWidget {
     return SizedBox(
       width: size,
       height: size,
-      child: url == null ? Container(color: Colors.white10) : _NetImage(url),
+      child: url == null ? Container(color: Colors.white10) : NetImage(url),
     );
   }
 }
@@ -472,18 +686,24 @@ class _SpellIcon extends StatelessWidget {
 
 class _ActionBar extends StatelessWidget {
   final Map? me;
-  final Map? myAction;
+  final int? keystone; // current rune page's keystone
+  final bool busy;
+  final Widget main; // center: search / lock in / ban
+  final VoidCallback onRunes;
+  final void Function(int slot) onSpell;
 
-  const _ActionBar({required this.me, required this.myAction});
+  const _ActionBar({
+    required this.me,
+    required this.keystone,
+    required this.busy,
+    required this.main,
+    required this.onRunes,
+    required this.onSpell,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final type = myAction?['type'];
-    final label = switch (type) {
-      'ban' => 'Choose a ban',
-      'pick' => 'Choose champion',
-      _ => 'Waiting …',
-    };
+    final keystoneIcon = keystone == null ? null : GameData.instance.perkIcon(keystone!);
     return Container(
       margin: const EdgeInsets.fromLTRB(8, 4, 8, 8),
       padding: const EdgeInsets.all(6),
@@ -496,20 +716,21 @@ class _ActionBar extends StatelessWidget {
         height: 56,
         child: Row(
           children: [
-            const _BarButton(onTap: null, child: Icon(Icons.auto_awesome, color: _gold)), // runes (step 5)
+            _BarButton(onTap: busy ? null : onRunes, child: const Icon(Icons.auto_awesome, color: _gold)),
             const SizedBox(width: 6),
-            const _BarButton(onTap: null, child: Icon(Icons.blur_circular, color: _gold)), // keystone
-            const SizedBox(width: 6),
-            Expanded(
-              child: _BarButton(
-                onTap: null, // champion search (step 2)
-                child: Text(label, style: const TextStyle(color: _gold, fontWeight: FontWeight.bold)),
-              ),
+            // current keystone, also opens the rune pages
+            _BarButton(
+              onTap: busy ? null : onRunes,
+              child: keystoneIcon == null
+                  ? const Icon(Icons.blur_circular, color: _gold)
+                  : SizedBox(width: 40, height: 40, child: NetImage(keystoneIcon)),
             ),
             const SizedBox(width: 6),
-            _BarButton(onTap: null, child: _SpellIcon(me?['spell1'] as int? ?? 0, size: 44)), // spells (step 3)
+            Expanded(child: main),
             const SizedBox(width: 6),
-            _BarButton(onTap: null, child: _SpellIcon(me?['spell2'] as int? ?? 0, size: 44)),
+            _BarButton(onTap: busy || me == null ? null : () => onSpell(1), child: _SpellIcon(me?['spell1'] as int? ?? 0, size: 44)),
+            const SizedBox(width: 6),
+            _BarButton(onTap: busy || me == null ? null : () => onSpell(2), child: _SpellIcon(me?['spell2'] as int? ?? 0, size: 44)),
           ],
         ),
       ),
@@ -536,26 +757,6 @@ class _BarButton extends StatelessWidget {
           child: Center(child: Padding(padding: const EdgeInsets.all(6), child: child)),
         ),
       ),
-    );
-  }
-}
-
-/// Network image with a neutral placeholder on error.
-class _NetImage extends StatelessWidget {
-  final String url;
-  final BoxFit fit;
-  final Alignment alignment;
-
-  const _NetImage(this.url, {this.fit = BoxFit.cover, this.alignment = Alignment.center});
-
-  @override
-  Widget build(BuildContext context) {
-    return Image.network(
-      url,
-      fit: fit,
-      alignment: alignment,
-      gaplessPlayback: true, // no flicker when the row rebuilds
-      errorBuilder: (_, _, _) => const SizedBox(),
     );
   }
 }

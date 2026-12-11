@@ -16,9 +16,13 @@ class GameData extends ChangeNotifier {
 
   final Map<int, ({String name, String alias})> _champions = {};
   final Map<int, String> _spellIcons = {}; // spell id -> icon URL
+  final Map<int, String> _spellNames = {};
+  final List<int> _classicSpells = []; // spells usable on Summoner's Rift, for the picker
+  final Map<int, ({String name, String icon})> _perks = {}; // rune id -> name/icon
+  final Map<int, ({String name, String icon})> _styles = {}; // rune tree id -> name/icon
   bool _loading = false;
 
-  bool get loaded => _champions.isNotEmpty;
+  bool get loaded => _styles.isNotEmpty; // loaded last
 
   Future<void> load() async {
     if (loaded || _loading) return;
@@ -30,8 +34,19 @@ class GameData extends ChangeNotifier {
         if (id > 0) _champions[id] = (name: c['name'] as String, alias: c['alias'] as String);
       }
       final spells = await _getJson('$_base/v1/summoner-spells.json') as List;
+      _classicSpells.clear(); // in case an earlier attempt failed halfway
       for (final s in spells) {
-        _spellIcons[s['id'] as int] = _assetUrl(s['iconPath'] as String);
+        final id = s['id'] as int;
+        _spellIcons[id] = _assetUrl(s['iconPath'] as String);
+        _spellNames[id] = s['name'] as String;
+        if ((s['gameModes'] as List? ?? const []).contains('CLASSIC')) _classicSpells.add(id);
+      }
+      for (final p in await _getJson('$_base/v1/perks.json') as List) {
+        _perks[p['id'] as int] = (name: p['name'] as String, icon: _assetUrl(p['iconPath'] as String));
+      }
+      final styles = await _getJson('$_base/v1/perkstyles.json') as Map;
+      for (final s in styles['styles'] as List) {
+        _styles[s['id'] as int] = (name: s['name'] as String, icon: _assetUrl(s['iconPath'] as String));
       }
       notifyListeners();
     } catch (_) {
@@ -53,6 +68,19 @@ class GameData extends ChangeNotifier {
   }
 
   String? spellIcon(int id) => _spellIcons[id];
+  String spellName(int id) => _spellNames[id] ?? 'Spell $id';
+
+  /// Summoner's Rift spells, sorted by name.
+  List<int> get classicSpells => [..._classicSpells]..sort((a, b) => spellName(a).compareTo(spellName(b)));
+
+  /// All champion ids sorted by name (for the picker).
+  List<int> get championIdsByName =>
+      _champions.keys.toList()..sort((a, b) => championName(a).compareTo(championName(b)));
+
+  String? perkIcon(int id) => _perks[id]?.icon;
+  String perkName(int id) => _perks[id]?.name ?? '';
+  String? styleIcon(int id) => _styles[id]?.icon;
+  String styleName(int id) => _styles[id]?.name ?? '';
 
   /// top | jungle | middle | bottom | utility
   static String? positionIcon(String position) =>
