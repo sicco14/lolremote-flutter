@@ -106,7 +106,7 @@ class _IncomingSwapDialogState extends State<IncomingSwapDialog> {
 
   Future<void> _answer(bool accept) async {
     setState(() => _busy = true);
-    final r = await widget.client.send(accept ? 'swapAccept' : 'swapDecline', {'kind': widget.offer.kind, 'id': widget.offer.id});
+    final r = await widget.client.send(accept ? 'swapAccept' : 'swapDecline', {'kind': widget.offer.kind, 'offerId': widget.offer.id});
     if (!mounted) return;
     if (!r.ok) {
       setState(() => _busy = false);

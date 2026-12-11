@@ -123,7 +123,7 @@ void main() {
     await tester.tap(find.text('Swap pick order'));
     await settle(tester);
     expect(client.sent.single.$1, 'swapRequest');
-    expect(client.sent.single.$2, {'kind': 'pickOrderSwaps', 'id': 7});
+    expect(client.sent.single.$2, {'kind': 'pickOrderSwaps', 'offerId': 7});
     await unmount(tester);
   });
 
@@ -136,7 +136,7 @@ void main() {
     await tester.tap(find.text('Accept'));
     await settle(tester);
     expect(client.sent.single.$1, 'swapAccept');
-    expect(client.sent.single.$2, {'kind': 'pickOrderSwaps', 'id': 9});
+    expect(client.sent.single.$2, {'kind': 'pickOrderSwaps', 'offerId': 9});
     await unmount(tester);
   });
 }

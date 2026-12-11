@@ -138,7 +138,7 @@ class _RunesSheetState extends State<_RunesSheet> {
                       primary: p['primaryStyleId'] as int? ?? 0,
                       sub: p['subStyleId'] as int? ?? 0,
                       selected: p['id'] == currentId,
-                      onTap: _busy || p['id'] == currentId ? null : () => _run('selectRunePage', {'id': p['id']}),
+                      onTap: _busy || p['id'] == currentId ? null : () => _run('selectRunePage', {'pageId': p['id']}),
                     ),
                 ],
               ),

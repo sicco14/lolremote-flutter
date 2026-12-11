@@ -164,7 +164,7 @@ class _ChampSelectScreenState extends State<ChampSelectScreen> {
     final choice = await showSwapOptions(context, playerLabel: _playerLabel(player), offers: offers);
     if (choice == null) return;
     final (action, offer) = choice;
-    await _run(action, {'kind': offer.kind, 'id': offer.id});
+    await _run(action, {'kind': offer.kind, 'offerId': offer.id}); // 'id' is taken by the command id
   }
 
   // Incoming swap requests pop up once each.
