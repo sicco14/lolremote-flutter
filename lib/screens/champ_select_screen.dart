@@ -298,14 +298,23 @@ class _ChampSelectScreenState extends State<ChampSelectScreen> {
     // Hovered: search again on the left, confirm on the right.
     return Row(
       children: [
-        IconButton(onPressed: _busy ? null : _openChampionPicker, icon: const Icon(Icons.search, color: _gold)),
+        IconButton(
+          onPressed: _busy ? null : _openChampionPicker,
+          icon: const Icon(Icons.search, color: _gold),
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+        ),
         Expanded(
           child: FilledButton(
             onPressed: _busy ? null : () => _run('lock'),
             style: FilledButton.styleFrom(
               backgroundColor: banning ? const Color(0xFFB0302A) : _gold,
               foregroundColor: banning ? Colors.white : Colors.black,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              // full bar height, same corners as the other bar buttons
+              minimumSize: const Size.fromHeight(56),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              textStyle: const TextStyle(fontSize: 16),
             ),
             child: FittedBox(
               child: Text(
@@ -716,9 +725,7 @@ class _ActionBar extends StatelessWidget {
         height: 56,
         child: Row(
           children: [
-            _BarButton(onTap: busy ? null : onRunes, child: const Icon(Icons.auto_awesome, color: _gold)),
-            const SizedBox(width: 6),
-            // current keystone, also opens the rune pages
+            // current keystone, opens the rune pages
             _BarButton(
               onTap: busy ? null : onRunes,
               child: keystoneIcon == null
@@ -728,9 +735,18 @@ class _ActionBar extends StatelessWidget {
             const SizedBox(width: 6),
             Expanded(child: main),
             const SizedBox(width: 6),
-            _BarButton(onTap: busy || me == null ? null : () => onSpell(1), child: _SpellIcon(me?['spell1'] as int? ?? 0, size: 44)),
-            const SizedBox(width: 6),
-            _BarButton(onTap: busy || me == null ? null : () => onSpell(2), child: _SpellIcon(me?['spell2'] as int? ?? 0, size: 44)),
+            // spells kept small so the main button gets the room
+            _BarButton(
+              minWidth: 44,
+              onTap: busy || me == null ? null : () => onSpell(1),
+              child: _SpellIcon(me?['spell1'] as int? ?? 0, size: 32),
+            ),
+            const SizedBox(width: 4),
+            _BarButton(
+              minWidth: 44,
+              onTap: busy || me == null ? null : () => onSpell(2),
+              child: _SpellIcon(me?['spell2'] as int? ?? 0, size: 32),
+            ),
           ],
         ),
       ),
@@ -741,8 +757,9 @@ class _ActionBar extends StatelessWidget {
 class _BarButton extends StatelessWidget {
   final Widget child;
   final VoidCallback? onTap;
+  final double minWidth;
 
-  const _BarButton({required this.child, required this.onTap});
+  const _BarButton({required this.child, required this.onTap, this.minWidth = 56});
 
   @override
   Widget build(BuildContext context) {
@@ -753,7 +770,7 @@ class _BarButton extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 56),
+          constraints: BoxConstraints(minWidth: minWidth),
           child: Center(child: Padding(padding: const EdgeInsets.all(6), child: child)),
         ),
       ),
