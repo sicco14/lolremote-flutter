@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import '../connection/connector_client.dart';
 import '../connection/discovery.dart';
 
-/// Shown while not paired: finds PCs on the Wi-Fi and pairs with a 6-digit code.
+/// Shown while not paired: finds PCs on the Wi-Fi and pairs with a 4-digit code.
 class ConnectScreen extends StatefulWidget {
   final ConnectorClient client;
 
@@ -115,7 +115,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 }
 
-/// Asks for the 6-digit code shown on the PC.
+/// Asks for the 4-digit code shown on the PC.
 class _CodeDialog extends StatefulWidget {
   final String title;
 
@@ -136,7 +136,7 @@ class _CodeDialogState extends State<_CodeDialog> {
 
   void _submit() {
     final code = _ctrl.text.replaceAll(' ', '');
-    if (code.length == 6) Navigator.of(context).pop(code);
+    if (code.length == 4) Navigator.of(context).pop(code);
   }
 
   @override
@@ -147,10 +147,10 @@ class _CodeDialogState extends State<_CodeDialog> {
         controller: _ctrl,
         autofocus: true,
         keyboardType: TextInputType.number,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
         textAlign: TextAlign.center,
         style: const TextStyle(fontSize: 28, letterSpacing: 8),
-        decoration: const InputDecoration(hintText: '000000', helperText: 'Code shown on your PC'),
+        decoration: const InputDecoration(hintText: '0000', helperText: 'Code shown on your PC'),
         onSubmitted: (_) => _submit(),
       ),
       actions: [

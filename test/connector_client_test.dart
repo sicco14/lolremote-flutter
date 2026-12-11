@@ -21,7 +21,7 @@ class FakeConnector {
         final m = jsonDecode(raw as String) as Map<String, dynamic>;
         switch (m['type']) {
           case 'pair':
-            if (m['code'] != '123456') {
+            if (m['code'] != '1234') {
               ws.add(jsonEncode({'type': 'error', 'message': 'Invalid or expired pairing code'}));
               ws.close();
               return;
@@ -58,7 +58,7 @@ void main() {
     await pc.start();
     final c = ConnectorClient();
     await c.init();
-    expect(await c.pair('127.0.0.1', pc.port, '000000'), 'Invalid or expired pairing code');
+    expect(await c.pair('127.0.0.1', pc.port, '0000'), 'Invalid or expired pairing code');
     expect(c.saved, isNull);
     c.dispose();
   });
@@ -69,7 +69,7 @@ void main() {
     final c = ConnectorClient();
     await c.init();
 
-    expect(await c.pair('127.0.0.1', pc.port, '123456'), isNull);
+    expect(await c.pair('127.0.0.1', pc.port, '1234'), isNull);
     expect(c.saved?.name, 'TEST-PC');
     expect(c.link, LinkStatus.online);
     await waitFor(() => c.state?['phase'] == 'None');
