@@ -1,3 +1,4 @@
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -30,11 +31,23 @@ class _ConnectScreenState extends State<ConnectScreen> {
     try {
       found = await discoverConnectors();
     } catch (_) {}
+    // Emulator can't see LAN broadcasts, but reaches the host PC at 10.0.2.2.
+    if (await _isEmulator()) {
+      found.add(const FoundConnector(id: 'emulator-host', name: 'This PC (emulator)', host: '10.0.2.2', port: defaultWsPort));
+    }
     if (!mounted) return;
     setState(() {
       _found = found;
       _scanning = false;
     });
+  }
+
+  static Future<bool> _isEmulator() async {
+    try {
+      return !(await DeviceInfoPlugin().androidInfo).isPhysicalDevice;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _pairWith(String host, int port, String title) async {

@@ -16,6 +16,16 @@ String gameflowLabel(String phase) => switch (phase) {
       _ => phase,
     };
 
+/// LCU position -> label shown in champ select.
+String positionLabel(String position) => switch (position.toLowerCase()) {
+      'top' => 'TOP',
+      'jungle' => 'JUNGLE',
+      'middle' => 'MID',
+      'bottom' => 'BOT',
+      'utility' => 'SUPPORT',
+      _ => '',
+    };
+
 /// Queues offered in the lobby picker (queue id -> name).
 const pickableQueues = <int, String>{
   420: 'Ranked Solo/Duo',

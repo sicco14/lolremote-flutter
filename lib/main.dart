@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'connection/connector_client.dart';
+import 'lol/game_data.dart';
 import 'screens/connect_screen.dart';
 import 'screens/home_screen.dart';
 
@@ -8,6 +9,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final client = ConnectorClient();
   await client.init(); // loads the paired PC, starts connecting
+  GameData.instance.load(); // champion names/icons, in the background
   runApp(LolRemoteApp(client: client));
 }
 

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../connection/connector_client.dart';
 import '../lol/labels.dart';
+import 'champ_select_screen.dart';
 
 /// Main screen once paired: summoner, queue controls, match found.
 class HomeScreen extends StatefulWidget {
@@ -77,6 +78,11 @@ class _HomeScreenState extends State<HomeScreen> {
       listenable: client,
       builder: (context, _) {
         final online = client.link == LinkStatus.online;
+        // Champ select takes over the whole screen.
+        final cs = client.state?['champSelect'] as Map<String, dynamic>?;
+        if (online && client.state?['phase'] == 'ChampSelect' && cs != null) {
+          return ChampSelectScreen(client: client, view: cs);
+        }
         return Scaffold(
           appBar: AppBar(
             title: Row(
